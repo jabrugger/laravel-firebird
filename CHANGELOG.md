@@ -1,5 +1,32 @@
 # Historial de cambios / Changelog
 
+## v4.0.9 — 2026-12-01
+
+Correcciones surgidas de una revisión externa del código; cada una se reprodujo contra un Firebird real antes de corregirla y tiene su prueba de regresión. Ninguna obliga a cambiar código que hoy funciona. / Fixes from an external code review; each was reproduced against a real Firebird server before being fixed and has a regression test. None of them requires changing code that works today.
+
+### Correcciones / Fixes
+
+- **`insert()` por lote**: una fila ya no reutiliza la sentencia de otra cuando sus valores necesitan otro SQL. Con `DB::raw("'A'")` y `DB::raw("'B'")` en el mismo lote se grababa `'A'` en todas las filas, sin error. / **Batch `insert()`**: a row no longer reuses another row's statement when its values need different SQL; mixed `DB::raw()` values were silently stored as the first row's value. [Upstream PR #19](https://github.com/bensonsbc/laravel-firebird/pull/19).
+- **Prefijo de tablas (`prefix`)**: `upsert()`, `insertOrIgnoreUsing()`, `dropIfExists()`, `truncate()`, `dropAllTables()`/`dropAllViews()` y el cambio de nulabilidad en servidores anteriores a Firebird 3 aplican el prefijo una sola vez. / **Table prefix**: these operations now apply the prefix exactly once. [Upstream PR #20](https://github.com/bensonsbc/laravel-firebird/pull/20).
+- **Esquema / Schema** ([Upstream PR #21](https://github.com/bensonsbc/laravel-firebird/pull/21)):
+  - con `quote_identifiers => false` y sin `uppercase_identifiers`, las búsquedas en el catálogo van en mayúsculas (antes `hasTable()` nunca encontraba la tabla); / with unquoted identifiers, catalog lookups are uppercased;
+  - `hasTable()` y `dropIfExists()` ven las tablas temporales globales (`temporary()`); `hasTable()` ya no usa `select exists(...)`, que Firebird 2.5 no acepta; / `hasTable()` and `dropIfExists()` see global temporary tables, and `hasTable()` no longer needs a boolean select;
+  - `->change()` a `timestamp()->useCurrent()` funciona; a `enum()` lanza una excepción clara en lugar de SQL inválido; / `->change()` to `useCurrent()` works; to `enum()` it throws a clear exception instead of invalid SQL;
+  - `Schema::getColumns()` informa como `decimal`/`numeric` los `DECIMAL(10,0)` y los que Firebird 4+ guarda como INT128, y como no nulas las columnas de un dominio `NOT NULL`. / `getColumns()` reports zero-scale and INT128-backed decimals as such, and columns of a `NOT NULL` domain as not nullable.
+- **Dialecto 1 / Dialect 1** ([Upstream PR #21](https://github.com/bensonsbc/laravel-firebird/pull/21)): sin tipos `WITH TIME ZONE`; alias de agregados sin comillas; `whereTime()` con un texto de fecha y hora; segundos truncados en vez de redondeados; `whereDate()`/`whereTime()` con `DB::raw()`. / no time-zone types; unquoted aggregate alias; `whereTime()` with a date-time string; truncated seconds; expressions in `whereDate()`/`whereTime()`.
+- **`exists()`** respeta `limit()` y `offset()` (`offset(10)->exists()` sobre tres filas devolvía `true`). / **`exists()`** honors `limit()` and `offset()`. [Upstream PR #22](https://github.com/bensonsbc/laravel-firebird/pull/22).
+- **Transacciones / Transactions** ([Upstream PR #23](https://github.com/bensonsbc/laravel-firebird/pull/23)): si falla el rollback de un *savepoint*, la transacción externa sigue activa; una conexión perdida en el rollback pasa por el manejo de Laravel; restaurar el autocommit tras un error ya no tapa el error original; si falla el inicio de una transacción, el autocommit vuelve; los conflictos de actualización y de bloqueo de Firebird cuentan como errores de concurrencia y `DB::transaction($fn, $intentos)` los reintenta aunque llegue `SQLSTATE[HY000]`. / a failed savepoint rollback keeps the outer transaction; lost connections go through Laravel's handling; restoring autocommit never hides the original error; a failed begin restores autocommit; Firebird update conflicts and lock errors are retried by `DB::transaction($fn, $attempts)`.
+
+### Para la 4.1 / For 4.1
+
+Lo que la misma revisión encontró y cambiaría código que hoy funciona quedó registrado en el [hito 4.1](https://github.com/jabrugger/laravel-firebird/milestone/1) ([#9](https://github.com/jabrugger/laravel-firebird/issues/9) identificadores en modo legado, [#10](https://github.com/jabrugger/laravel-firebird/issues/10) `insertOrIgnoreUsing()` por posición, [#11](https://github.com/jabrugger/laravel-firebird/issues/11) `change()` sin `default`, [#12](https://github.com/jabrugger/laravel-firebird/issues/12) `PDO::ATTR_CASE` y `column_case`) y en `docs/decisiones-de-diseno.md`. / Findings that would change working code are tracked in the 4.1 milestone (#9–#12) and the design-decisions document.
+
+### Pruebas / Validation
+
+- Pruebas nuevas: `BatchInsertTest`, `TablePrefixTest`, `SchemaEdgeCasesTest`, `DialectOneDateTimeTest`, `ExistsLimitTest`, `TransactionFailureTest`, `ConcurrencyConflictTest` y una de `dropAllTables()` con prefijo; también se estabilizó `it_can_filter_where_time`, que fallaba cerca del cambio de segundo. / New test classes listed above, plus a prefixed `dropAllTables()` test; `it_can_filter_where_time` was stabilized.
+- PHP 8.5.0, Laravel 13.42.0, Firebird 5.0.3: dialecto 3, 297 pruebas y 779 aserciones aprobadas (4 omitidas); dialecto 1, 297 pruebas, 764 aserciones y 7 omitidas, sin fallas. / Dialect 3: 297 tests and 779 assertions passing (4 skipped); dialect 1: 297 tests, 764 assertions and 7 skipped, with no failures.
+- CI de GitHub: 19/19 trabajos (PHP 8.3 a 8.5, Firebird 3, 4 y 5, Laravel 12 y 13). / GitHub CI: 19/19 jobs.
+
 ## v4.0.8 — 2026-11-20
 
 ### Correcciones / Fixes

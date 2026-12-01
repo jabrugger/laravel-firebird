@@ -58,11 +58,14 @@ the list; it is not changed speculatively.
 
 ### `performRollBack()` pone `transactions = 0` a mano
 Primero corre `parent::performRollBack()`, que maneja los savepoints. El contador sólo se
-fuerza a 0 cuando se vuelve al nivel 0, dentro de un `finally`, para que el autocommit y el
-contador queden restaurados aun si el padre lanza una excepción. /
+fuerza a 0 cuando se vuelve al nivel 0, también si el rollback falla, porque la transacción
+externa termina igual. Si falla el rollback de un *savepoint*, la transacción externa sigue
+activa y no se toca (desde la v4.0.9). Restaurar el autocommit después de un error no tapa
+el error original. Verificado en `TransactionFailureTest`. /
 `parent::performRollBack()` runs first. The counter is forced to 0 only when returning to
-level 0, inside a `finally`, so autocommit and the counter are restored even if the parent
-throws.
+level 0, even if the rollback fails, because the outer transaction ends anyway. A failed
+savepoint rollback leaves the outer transaction untouched (since v4.0.9), and restoring
+autocommit after an error never hides it. Verified in `TransactionFailureTest`.
 
 ### Los enteros se envían como texto (`PARAM_STR`)
 El `pdo_firebird` reescala mal los enteros enviados con `PARAM_INT` hacia columnas
@@ -89,6 +92,17 @@ Compara año, mes y día como número (`AAAAMMDD`); un valor imposible no coinci
 ninguna fila. Es entrada inválida, no un error del driver. /
 It compares year, month and day as a number; an impossible date matches nothing. That is
 invalid input, not a driver defect.
+
+### `upsert()` con `null` y `bool` en la misma columna fallaría por la unión de tipos
+No se reproduce: un lote con `null` en una fila y `true` en otra, contra una columna
+`BOOLEAN`, se graba bien en dialectos 1 y 3. Probado a mano en Firebird 5 (no hay una
+prueba en la suite). /
+Not reproduced: a batch with `null` in one row and `true` in another, against a `BOOLEAN`
+column, is stored correctly in dialects 1 and 3. Checked by hand on Firebird 5.
+
+### El orden de las columnas de un índice compuesto no está garantizado (`list()` sin `ORDER BY`)
+No se reprodujo en dialectos 1 y 3: las columnas salen en el orden de definición. /
+Not reproduced in dialects 1 and 3: columns come back in definition order.
 
 ---
 
@@ -149,7 +163,8 @@ connections that work today, so it is not changed without a real format that nee
 
 ### `insert()` por lote ejecuta una sentencia por fila
 Firebird no acepta `VALUES` de varias filas, así que cada fila es una sentencia, todas dentro
-de una transacción y con el SQL compilado una sola vez. Cada fila se prepara de nuevo: en una
+de una transacción y con el SQL compilado una sola vez mientras las filas generen el mismo
+SQL (desde la v4.0.9 eso incluye los `DB::raw()` y los parámetros tipados de cada valor). Cada fila se prepara de nuevo: en una
 medición local (Firebird 5, mismo equipo) 5.000 filas tardaron 2,0 s con el driver contra 1,0 s
 reutilizando un único `prepare` a mano. Es un costo conocido y no un defecto; la alternativa
 `INSERT ... SELECT ... UNION ALL` toparía con el mismo límite de 256 contextos por sentencia
@@ -158,6 +173,44 @@ Firebird has no multi-row `VALUES`, so each row is one statement inside a transa
 the SQL compiled once. Each row is prepared again: in a local measurement 5,000 rows took 2.0 s
 with the driver versus 1.0 s reusing one hand-made `prepare`. A known cost, not a defect; the
 `UNION ALL` alternative would hit the same 256-context limit.
+
+### Identificadores en modo legado (`quote_identifiers => false`) salen sin comillas
+Con `quote_identifiers` en `false`, un identificador sale tal cual aunque
+`function_identifiers` esté en `false`, así que un nombre de columna tomado de datos del
+usuario puede llevar SQL. Verificado: `orderBy('id desc, (select first 1 password from users)')`
+sale literal. No se cambia en un parche porque hoy también pasan expresiones que alguien
+puede usar a propósito (`select('price * 2')`). Previsto para la 4.1:
+[issue #9](https://github.com/jabrugger/laravel-firebird/issues/9). /
+With unquoted identifiers, an identifier is emitted as is, so a user-supplied column name can
+carry SQL. Not changed in a patch because expressions such as `select('price * 2')` pass too.
+Planned for 4.1 (issue #9).
+
+### `insertOrIgnoreUsing()` empareja las columnas por nombre
+Si la subconsulta usa otros nombres que `$columns`, falla con `Column unknown`; Laravel
+empareja por posición. Pasarlo a posición cambiaría el resultado de quien hoy usa los mismos
+nombres en otro orden. Previsto para la 4.1:
+[issue #10](https://github.com/jabrugger/laravel-firebird/issues/10). /
+A subquery with other column names fails; Laravel maps by position. Planned for 4.1 (issue #10).
+
+### `->change()` sin `default()` conserva el valor por defecto
+Laravel lo quitaría (redefine la columna completa). Cambiarlo haría perder el valor por
+defecto a migraciones que hoy cuentan con conservarlo. Previsto para la 4.1:
+[issue #11](https://github.com/jabrugger/laravel-firebird/issues/11). `->change()` a `enum()`
+lanza una excepción a propósito: Firebird no cambia el tipo junto con su `CHECK`. /
+Laravel would drop it. Planned for 4.1 (issue #11). `->change()` to `enum()` throws on purpose.
+
+### `PDO::ATTR_CASE` en `options` se ignora y un `column_case` inválido cae en `natural`
+Respetarlo o rechazar valores inválidos cambia la caja de los resultados o rompe
+configuraciones que hoy funcionan. Previsto para la 4.1:
+[issue #12](https://github.com/jabrugger/laravel-firebird/issues/12). /
+Honoring it or rejecting invalid values would change result case or break working
+configurations. Planned for 4.1 (issue #12).
+
+### `dropAllTables()` no borra las tablas temporales globales
+Es deliberado: lista sólo las tablas persistentes. `hasTable()` y `dropIfExists()` sí ven
+las temporales desde la v4.0.9. /
+Deliberate: it lists persistent tables only. `hasTable()` and `dropIfExists()` see global
+temporary tables since v4.0.9.
 
 ### `upsert()` con muchas filas se parte en varias sentencias `MERGE`
 Cada fila del origen del `MERGE` es un `SELECT ... FROM RDB$DATABASE`, y Firebird limita una
