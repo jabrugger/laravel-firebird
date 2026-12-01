@@ -42,7 +42,9 @@ class Builder extends BaseBuilder
 
         // Use the catalog names with their real case. getTables() lowercases
         // them through the processor, which would re-quote a legacy uppercase
-        // table as a non-existent lowercase identifier on DROP.
+        // table as a non-existent lowercase identifier on DROP. Catalog names
+        // already carry the connection's table prefix, so they are wrapped as
+        // plain identifiers instead of through wrapTable().
         $tables = $this->getRawRelationNames(0);
 
         if ($tables === []) {
@@ -60,14 +62,14 @@ class Builder extends BaseBuilder
             foreach ($this->getRawForeignKeyNames($table) as $foreignKey) {
                 $this->connection->statement(sprintf(
                     'ALTER TABLE %s DROP CONSTRAINT %s',
-                    $this->grammar->wrapTable($table),
+                    $this->grammar->wrap($table),
                     $this->grammar->wrap($foreignKey),
                 ));
             }
         }
 
         foreach ($tables as $table) {
-            $this->connection->statement('DROP TABLE '.$this->grammar->wrapTable($table));
+            $this->connection->statement('DROP TABLE '.$this->grammar->wrap($table));
         }
 
         foreach (array_unique($generators) as $generator) {
@@ -93,7 +95,7 @@ class Builder extends BaseBuilder
         }
 
         foreach ($views as $view) {
-            $this->connection->statement('DROP VIEW '.$this->grammar->wrapTable($view));
+            $this->connection->statement('DROP VIEW '.$this->grammar->wrap($view));
         }
     }
 

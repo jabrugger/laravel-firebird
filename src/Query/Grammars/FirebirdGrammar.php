@@ -453,8 +453,10 @@ class FirebirdGrammar extends Grammar
     public function compileExists(Builder $query)
     {
         // FIRST applies only to the first branch of a union, so union queries
-        // must be wrapped in a derived table before limiting.
-        if ($query->unions) {
+        // must be wrapped in a derived table before limiting. So must queries
+        // with their own limit or offset: replacing them with FIRST 1 would
+        // ignore them (offset(10)->exists() on three rows must be false).
+        if ($this->existsNeedsDerivedTable($query)) {
             return sprintf(
                 'select first 1 1 as EXISTS_RESULT from (%s) FB_EXISTS',
                 $this->compileSelect($query)
@@ -469,6 +471,18 @@ class FirebirdGrammar extends Grammar
         $existsQuery->orders = null;
 
         return preg_replace('/^select\s+/i', 'select first 1 ', $this->compileSelect($existsQuery), 1);
+    }
+
+    /**
+     * Determine if an exists query must keep the original query inside a
+     * derived table (and therefore all of its bindings).
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @return bool
+     */
+    public function existsNeedsDerivedTable(Builder $query)
+    {
+        return (bool) $query->unions || ! is_null($query->limit) || ! is_null($query->offset);
     }
 
     /**
@@ -600,15 +614,30 @@ class FirebirdGrammar extends Grammar
      */
     protected function whereTimeSeconds(Builder $query, $where)
     {
-        $column = $this->wrap($where['column']);
-        $condition = sprintf(
-            '((extract(hour from %s) * 3600) + (extract(minute from %s) * 60) + cast(extract(second from %s) as integer))',
-            $column,
-            $column,
-            $column
-        );
+        $value = $this->isExpression($where['value'])
+            ? $this->timeSecondsExpression($this->getValue($where['value']))
+            : $this->parameter($where['value']);
 
-        return $condition.' '.$where['operator'].' '.$this->parameter($where['value']);
+        return $this->timeSecondsExpression($this->wrap($where['column'])).' '.$where['operator'].' '.$value;
+    }
+
+    /**
+     * Get seconds since midnight for a time or timestamp expression.
+     *
+     * Fractional seconds are truncated, as PHP's floor() does on the bound
+     * value; a cast to integer would round 59.6 up to 60.
+     *
+     * @param  string  $expression
+     * @return string
+     */
+    protected function timeSecondsExpression($expression)
+    {
+        return sprintf(
+            '((extract(hour from %s) * 3600) + (extract(minute from %s) * 60) + cast(floor(extract(second from %s)) as integer))',
+            $expression,
+            $expression,
+            $expression
+        );
     }
 
     /**
@@ -620,15 +649,27 @@ class FirebirdGrammar extends Grammar
      */
     protected function whereDateNumber(Builder $query, $where)
     {
-        $column = $this->wrap($where['column']);
-        $condition = sprintf(
-            '((extract(year from %s) * 10000) + (extract(month from %s) * 100) + extract(day from %s))',
-            $column,
-            $column,
-            $column
-        );
+        $value = $this->isExpression($where['value'])
+            ? $this->dateNumberExpression($this->getValue($where['value']))
+            : $this->parameter($where['value']);
 
-        return $condition.' '.$where['operator'].' '.$this->parameter($where['value']);
+        return $this->dateNumberExpression($this->wrap($where['column'])).' '.$where['operator'].' '.$value;
+    }
+
+    /**
+     * Get a YYYYMMDD number for a date or timestamp expression.
+     *
+     * @param  string  $expression
+     * @return string
+     */
+    protected function dateNumberExpression($expression)
+    {
+        return sprintf(
+            '((extract(year from %s) * 10000) + (extract(month from %s) * 100) + extract(day from %s))',
+            $expression,
+            $expression,
+            $expression
+        );
     }
 
     /**
@@ -662,6 +703,12 @@ class FirebirdGrammar extends Grammar
             }
 
             return 'select floor(avg('.$column.' * 1.0000)) as aggregate';
+        }
+
+        // Dialect 1 has no delimited identifiers; the framework reads the alias
+        // case-insensitively there.
+        if ((string) $this->connection->getConfig('dialect') === '1') {
+            return parent::compileAggregate($query, $aggregate);
         }
 
         // Wrap `aggregate` in double quotes to ensure the resultset returns the
@@ -847,7 +894,7 @@ class FirebirdGrammar extends Grammar
 
         $whereNotExists = implode(' and ', array_map(function ($set) use ($table) {
             $conditions = implode(' and ', array_map(
-                fn ($column) => $this->wrap('T.'.$column).' = '.$this->wrap('V.'.$column),
+                fn ($column) => $this->wrapAliased('T', $column).' = '.$this->wrapAliased('V', $column),
                 $set
             ));
 
@@ -858,7 +905,7 @@ class FirebirdGrammar extends Grammar
             'insert into %s (%s) select %s from (%s) V where %s',
             $table,
             $this->columnize($columns),
-            implode(', ', array_map(fn ($column) => $this->wrap('V.'.$column), $columns)),
+            implode(', ', array_map(fn ($column) => $this->wrapAliased('V', $column), $columns)),
             $sql,
             $whereNotExists
         );
@@ -881,7 +928,7 @@ class FirebirdGrammar extends Grammar
         $source = $this->compileUpsertSource($values, $columns);
 
         $on = (new Collection($uniqueBy))
-            ->map(fn ($column) => $this->wrap('S.'.$column).' = '.$this->wrap('T.'.$column))
+            ->map(fn ($column) => $this->wrapAliased('S', $column).' = '.$this->wrapAliased('T', $column))
             ->implode(' and ');
 
         $sql = "merge into {$table} T using ({$source}) S on {$on}";
@@ -889,7 +936,7 @@ class FirebirdGrammar extends Grammar
         if ($update) {
             $assignments = (new Collection($update))
                 ->map(fn ($value, $key) => is_int($key)
-                    ? $this->wrap($value).' = '.$this->wrap('S.'.$value)
+                    ? $this->wrap($value).' = '.$this->wrapAliased('S', $value)
                     : $this->wrap($key).' = '.$this->parameter($value)
                 )
                 ->implode(', ');
@@ -898,11 +945,26 @@ class FirebirdGrammar extends Grammar
         }
 
         $insertValues = implode(', ', array_map(
-            fn ($column) => $this->wrap('S.'.$column),
+            fn ($column) => $this->wrapAliased('S', $column),
             $columns
         ));
 
         return "{$sql} when not matched then insert ({$columnList}) values ({$insertValues})";
+    }
+
+    /**
+     * Wrap a column qualified by a statement-local alias (T, S, V...).
+     *
+     * wrap('S.column') would send the alias through wrapTable(), which adds the
+     * connection's table prefix and breaks the reference.
+     *
+     * @param  string  $alias
+     * @param  string  $column
+     * @return string
+     */
+    protected function wrapAliased($alias, $column)
+    {
+        return $this->wrapValue($alias).'.'.$this->wrap($column);
     }
 
     /**

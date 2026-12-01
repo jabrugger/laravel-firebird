@@ -201,6 +201,40 @@ class DropAllTablesTest extends TestCase
         }
     }
 
+    #[Test]
+    #[RunInSeparateProcess]
+    public function it_drops_all_tables_of_a_prefixed_connection()
+    {
+        // Catalog names already carry the table prefix; dropping them through
+        // wrapTable() used to add it twice (DROP TABLE "app_app_...").
+        config()->set('database.connections.fbprefix', array_merge(
+            config('database.connections.firebird'),
+            ['prefix' => 'app_']
+        ));
+
+        try {
+            Schema::connection('fbprefix')->create('pfx_items', function (Blueprint $table) {
+                $table->integer('id');
+            });
+
+            Schema::connection('fbprefix')->dropAllTables();
+
+            $this->assertFalse($this->relationExists('app_pfx_items'));
+            $this->assertFalse($this->relationExists('users'));
+        } finally {
+            DB::purge('fbprefix');
+            DB::disconnect();
+
+            $this->dropTables();
+            $this->dropGenerators();
+            $this->createTables();
+            $this->dropProcedures();
+            $this->createProcedures();
+
+            MigrationState::$migrated = true;
+        }
+    }
+
     protected function relationExists($name)
     {
         return (bool) DB::selectOne(

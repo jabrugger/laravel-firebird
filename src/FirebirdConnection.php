@@ -95,7 +95,9 @@ class FirebirdConnection extends DatabaseConnection
      */
     public function supportsTimeZoneTypes(): bool
     {
-        return $this->isServerVersionAtLeast('4.0');
+        // Dialect 1 has neither TIME nor the WITH TIME ZONE types.
+        return (string) $this->getConfig('dialect') !== '1'
+            && $this->isServerVersionAtLeast('4.0');
     }
 
     /**
@@ -164,6 +166,30 @@ class FirebirdConnection extends DatabaseConnection
             'Error reading data from the connection',
             'Error writing data to the connection',
         ]);
+    }
+
+    /**
+     * Determine if the given exception was caused by a concurrency error.
+     *
+     * Adds Firebird's update-conflict and lock messages to Laravel's
+     * detection: some pdo_firebird builds report them with SQLSTATE HY000
+     * instead of 40001, so DB::transaction($callback, $attempts) would not
+     * retry them.
+     *
+     * @param  \Throwable  $e
+     * @return bool
+     */
+    protected function causedByConcurrencyError(Throwable $e)
+    {
+        if (parent::causedByConcurrencyError($e)) {
+            return true;
+        }
+
+        return Str::contains($e->getMessage(), [
+            'update conflicts with concurrent update',
+            'lock conflict on no wait transaction',
+            'lock time-out on wait transaction',
+        ], true);
     }
 
     /**
@@ -257,7 +283,36 @@ class FirebirdConnection extends DatabaseConnection
 
         $pdo->setAttribute(PDO::ATTR_AUTOCOMMIT, false);
 
-        parent::executeBeginTransactionStatement();
+        try {
+            parent::executeBeginTransactionStatement();
+        } catch (Throwable $e) {
+            // No transaction started: do not leave the connection with
+            // autocommit off.
+            $this->restoreAutocommitQuietly();
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Turn autocommit back on while another exception is being handled.
+     *
+     * The connection may already be gone, so a failure here is ignored: it
+     * must not replace the original exception.
+     *
+     * @return void
+     */
+    protected function restoreAutocommitQuietly()
+    {
+        if (! $this->pdo instanceof PDO) {
+            return;
+        }
+
+        try {
+            $this->pdo->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
+        } catch (Throwable) {
+            //
+        }
     }
 
     /**
@@ -272,11 +327,15 @@ class FirebirdConnection extends DatabaseConnection
 
             try {
                 $this->getPdo()->commit();
-            } finally {
-                // Callbacks and committed listeners may issue queries, so restore
-                // autocommit before they run, not after parent::commit() returns.
-                $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
+            } catch (Throwable $e) {
+                $this->restoreAutocommitQuietly();
+
+                throw $e;
             }
+
+            // Callbacks and committed listeners may issue queries, so restore
+            // autocommit before they run, not after parent::commit() returns.
+            $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
         }
 
         [$levelBeingCommitted, $this->transactions] = [
@@ -301,16 +360,30 @@ class FirebirdConnection extends DatabaseConnection
     {
         try {
             parent::performRollBack($toLevel);
-        } finally {
+        } catch (Throwable $e) {
+            // A failed rollback of the outer transaction still ends it on the
+            // driver side. A failed savepoint rollback leaves the outer
+            // transaction active, so autocommit must stay off.
             if ($toLevel === 0) {
-                $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
                 $this->transactions = 0;
+                $this->restoreAutocommitQuietly();
             }
+
+            throw $e;
+        }
+
+        if ($toLevel === 0) {
+            $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
+            $this->transactions = 0;
         }
     }
 
     /**
      * Handle an exception from a rollback.
+     *
+     * Laravel's handling (discard the PDO and the pending callbacks when the
+     * connection was lost), plus discarding the callbacks of an outer
+     * transaction that performRollBack() already ended.
      *
      * @param  \Throwable  $e
      * @return void
@@ -319,12 +392,11 @@ class FirebirdConnection extends DatabaseConnection
      */
     protected function handleRollBackException(Throwable $e)
     {
-        if ($this->transactionLevel() > 0) {
-            $this->transactions = 0;
-            $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
+        if ($this->transactions === 0 && ! $this->causedByLostConnection($e)) {
+            $this->transactionsManager?->rollback($this->getName(), 0);
         }
 
-        throw $e;
+        parent::handleRollBackException($e);
     }
 
     /**
@@ -381,8 +453,10 @@ class FirebirdConnection extends DatabaseConnection
                 return $callbackResult;
             }
         } finally {
+            // Only reached without a restored autocommit when the transaction
+            // failed: never let this replace the exception being thrown.
             if ($this->transactionLevel() === 0 && ! $autocommitRestored) {
-                $this->getPdo()->setAttribute(PDO::ATTR_AUTOCOMMIT, true);
+                $this->restoreAutocommitQuietly();
             }
         }
     }

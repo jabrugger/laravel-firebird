@@ -4,6 +4,7 @@ namespace Benson\LaravelFirebird\Query;
 
 use Benson\LaravelFirebird\Concerns\DiscoversAutoIncrementGenerators;
 use DateTimeInterface;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
@@ -41,13 +42,18 @@ class Builder extends BaseBuilder
 
         return $this->connection->transaction(function () use ($values) {
             // The keys are sorted above, so uniform batches compile one insert
-            // statement and reuse it for every row.
+            // statement and reuse it for every row. The signature also holds
+            // each value's placeholder: an Expression is embedded in the SQL and
+            // some values need a typed placeholder, so rows that differ there
+            // must not reuse another row's statement.
             $signature = null;
             $sql = null;
 
             foreach ($values as $record) {
-                if (($keys = array_keys($record)) !== $signature) {
-                    $signature = $keys;
+                $rowSignature = array_map(fn ($value) => $this->grammar->parameter($value), $record);
+
+                if ($rowSignature !== $signature) {
+                    $signature = $rowSignature;
                     $sql = $this->grammar->compileInsert($this, $record);
                 }
 
@@ -233,8 +239,11 @@ class Builder extends BaseBuilder
     {
         $this->applyBeforeQueryCallbacks();
 
-        $generators = $this->autoIncrementGeneratorsForTable($this->from);
-        $identityColumns = $this->identityColumnsForTable($this->from);
+        // The catalog stores the table with the connection's prefix.
+        $table = $this->connection->getTablePrefix().$this->from;
+
+        $generators = $this->autoIncrementGeneratorsForTable($table);
+        $identityColumns = $this->identityColumnsForTable($table);
 
         foreach ($this->grammar->compileTruncate($this) as $sql => $bindings) {
             $this->connection->statement($sql, $bindings);
@@ -287,6 +296,11 @@ class Builder extends BaseBuilder
             $value = $value->format('H:i:s');
         }
 
+        // An expression is compared through the same formula in the grammar.
+        if ($value instanceof ExpressionContract) {
+            return $this->addDateBasedWhere('TimeSeconds', $column, $operator, $value, $boolean);
+        }
+
         return $this->addDateBasedWhere('TimeSeconds', $column, $operator, $this->timeToSeconds($value), $boolean);
     }
 
@@ -322,6 +336,11 @@ class Builder extends BaseBuilder
             $value = $value->format('Y-m-d');
         }
 
+        // An expression is compared through the same formula in the grammar.
+        if ($value instanceof ExpressionContract) {
+            return $this->addDateBasedWhere('DateNumber', $column, $operator, $value, $boolean);
+        }
+
         return $this->addDateBasedWhere('DateNumber', $column, $operator, $this->dateToNumber($value), $boolean);
     }
 
@@ -350,7 +369,15 @@ class Builder extends BaseBuilder
      */
     protected function timeToSeconds($value)
     {
-        [$hour, $minute, $second] = array_pad(explode(':', (string) $value), 3, 0);
+        $value = trim((string) $value);
+
+        // Keep only the time part: in "2026-11-16 10:30:00" the hour would
+        // otherwise be read as 2026.
+        if (preg_match('/(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/', $value, $parts)) {
+            $value = $parts[1];
+        }
+
+        [$hour, $minute, $second] = array_pad(explode(':', $value), 3, 0);
 
         return ((int) $hour * 3600) + ((int) $minute * 60) + (int) floor((float) $second);
     }
@@ -364,9 +391,10 @@ class Builder extends BaseBuilder
     {
         $this->applyBeforeQueryCallbacks();
 
-        // The non-union grammar replaces the projection and removes ordering.
-        // Union queries keep their original SQL inside a derived table.
-        $bindings = $this->unions
+        // The plain path replaces the projection and removes ordering. Union
+        // queries and queries with their own limit or offset keep their
+        // original SQL (and bindings) inside a derived table.
+        $bindings = $this->grammar->existsNeedsDerivedTable($this)
             ? $this->getBindings()
             : $this->cloneWithoutBindings(['select', 'order'])->getBindings();
 
