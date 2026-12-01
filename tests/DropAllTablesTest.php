@@ -219,6 +219,10 @@ class DropAllTablesTest extends TestCase
 
             Schema::connection('fbprefix')->dropAllTables();
 
+            // Read the catalog from a fresh connection: with snapshot isolation
+            // (pdo_firebird on PHP 8.3) an open one still sees the old tables.
+            DB::disconnect();
+
             $this->assertFalse($this->relationExists('app_pfx_items'));
             $this->assertFalse($this->relationExists('users'));
         } finally {
