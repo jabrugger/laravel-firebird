@@ -556,7 +556,9 @@ class QueryTest extends TestCase
     #[Test]
     public function it_can_filter_where_time()
     {
-        $now = now()->toImmutable();
+        // Half a second into the current second, so subMillisecond() can
+        // never cross into the previous second (that made the test flaky).
+        $now = now()->toImmutable()->startOfSecond()->addMilliseconds(500);
 
         // When a DateTimeInterface is passed to whereTime(), the time is
         // accurate to the second.
