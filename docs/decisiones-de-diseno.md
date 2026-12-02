@@ -206,6 +206,25 @@ configuraciones que hoy funcionan. Previsto para la 4.1:
 Honoring it or rejecting invalid values would change result case or break working
 configurations. Planned for 4.1 (issue #12).
 
+### Los generadores y triggers del camino legado no llevan el prefijo de tablas
+En Firebird 2.5 o dialecto 1, el autoincremento usa `tabla_columna_gen` y `tabla_columna_bi`
+sin el prefijo. Con dos prefijos en la misma base, las tablas comparten el generador y el
+segundo trigger choca. Agregar el prefijo cambiaría los nombres de los generadores de las
+tablas nuevas para quien los use en SQL crudo; con un solo prefijo por base funciona.
+Previsto para la 4.1: [issue #13](https://github.com/jabrugger/laravel-firebird/issues/13). /
+On the legacy path, generator and trigger names omit the table prefix, so two prefixes in one
+database collide. Renaming would affect raw SQL using those names. Planned for 4.1 (issue #13).
+
+### `exists()` con `union` o `distinct`, `join()` y `select *` con límite
+`exists()` con `limit()`/`offset()` proyecta una constante dentro de la tabla derivada, así
+un `join()` sin `select()` funciona (v4.0.10). Con `union` o `distinct` hay que conservar las
+columnas reales, y si dos tablas unidas comparten un nombre de columna Firebird rechaza la
+tabla derivada: en ese caso se indica un `select()` explícito. Ocurría igual antes de la
+v4.0.9 con `union`. /
+With a limit or offset the derived table projects a constant, so a join without `select()`
+works (v4.0.10). Unions and DISTINCT keep their real columns, so a join with duplicate column
+names needs an explicit `select()` there.
+
 ### `dropAllTables()` no borra las tablas temporales globales
 Es deliberado: lista sólo las tablas persistentes. `hasTable()` y `dropIfExists()` sí ven
 las temporales desde la v4.0.9. /

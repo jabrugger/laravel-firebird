@@ -1,5 +1,19 @@
 # Historial de cambios / Changelog
 
+## v4.0.10 — 2026-12-02
+
+### Correcciones / Fixes
+
+- **`exists()` con `join()` y `limit()`/`offset()`** (regresión de la v4.0.9): sin un `select()` explícito fallaba con `column id was specified multiple times for derived table`. Dentro de la tabla derivada ahora se proyecta una constante, conservando el límite, el desplazamiento y el orden, y no se envían los parámetros de la proyección. / **`exists()` with `join()` and `limit()`/`offset()`** (regression in v4.0.9): without an explicit `select()` it failed with a duplicate-column error in the derived table; the derived table now projects a constant. [Upstream PR #22](https://github.com/bensonsbc/laravel-firebird/pull/22).
+- **`->change()` sobre columnas `text`**: volverla *nullable* (o cualquier cambio sin cambio de tipo) fallaba con `-607 Changing datatype is not supported for BLOB`, porque la introspección informa `blob` y la gramática escribe `BLOB SUB_TYPE TEXT`. La comparación de tipos ahora trata esos nombres (y `double` / `DOUBLE PRECISION`) como el mismo tipo. / **`->change()` on `text` columns** failed with `-607` because `blob` and `BLOB SUB_TYPE TEXT` were compared as different types. [Upstream PR #21](https://github.com/bensonsbc/laravel-firebird/pull/21).
+- **`whereTime()` en dialecto 1** acepta valores ISO 8601 con zona horaria (`2026-11-16T10:30:45Z`, `...+03:00`). / **Dialect 1 `whereTime()`** accepts ISO 8601 values with a zone suffix. [Upstream PR #21](https://github.com/bensonsbc/laravel-firebird/pull/21).
+- **Conflictos de concurrencia**: también se reintenta `read conflicts with concurrent update`. / **Concurrency conflicts**: `read conflicts with concurrent update` is retried too. [Upstream PR #23](https://github.com/bensonsbc/laravel-firebird/pull/23).
+
+### Pruebas / Validation
+
+- Pruebas nuevas en `ExistsLimitTest` (join sin `select()`, parámetros de la proyección), `SchemaEdgeCasesTest` (`change()` de columnas `text` y `double`), `DialectOneDateTimeTest` (ISO 8601) y `TransactionFailureTest`. / New tests for each fix.
+- PHP 8.5.0, Laravel 13.42.0, Firebird 5.0.3: dialecto 3, 300 pruebas y 788 aserciones aprobadas (4 omitidas); dialecto 1, 300 pruebas, 775 aserciones y 7 omitidas, sin fallas. / Dialect 3: 300 tests and 788 assertions passing (4 skipped); dialect 1: 300 tests, 775 assertions and 7 skipped, with no failures.
+
 ## v4.0.9 — 2026-12-01
 
 Correcciones surgidas de una revisión externa del código; cada una se reprodujo contra un Firebird real antes de corregirla y tiene su prueba de regresión. Ninguna obliga a cambiar código que hoy funciona. / Fixes from an external code review; each was reproduced against a real Firebird server before being fixed and has a regression test. None of them requires changing code that works today.
