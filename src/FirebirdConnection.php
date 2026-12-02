@@ -187,6 +187,7 @@ class FirebirdConnection extends DatabaseConnection
 
         return Str::contains($e->getMessage(), [
             'update conflicts with concurrent update',
+            'read conflicts with concurrent update',
             'lock conflict on no wait transaction',
             'lock time-out on wait transaction',
         ], true);

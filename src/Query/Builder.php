@@ -372,8 +372,9 @@ class Builder extends BaseBuilder
         $value = trim((string) $value);
 
         // Keep only the time part: in "2026-11-16 10:30:00" the hour would
-        // otherwise be read as 2026.
-        if (preg_match('/(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/', $value, $parts)) {
+        // otherwise be read as 2026. The first match is the time, also before
+        // an ISO 8601 zone suffix ("2026-11-16T10:30:00Z", "...+03:00").
+        if (preg_match('/(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)/', $value, $parts)) {
             $value = $parts[1];
         }
 
@@ -391,12 +392,13 @@ class Builder extends BaseBuilder
     {
         $this->applyBeforeQueryCallbacks();
 
-        // The plain path replaces the projection and removes ordering. Union
-        // queries and queries with their own limit or offset keep their
-        // original SQL (and bindings) inside a derived table.
-        $bindings = $this->grammar->existsNeedsDerivedTable($this)
+        // The grammar may replace the projection and drop the ordering; send
+        // only the bindings of the SQL it actually compiles.
+        $removed = $this->grammar->existsRemovedBindings($this);
+
+        $bindings = $removed === []
             ? $this->getBindings()
-            : $this->cloneWithoutBindings(['select', 'order'])->getBindings();
+            : $this->cloneWithoutBindings($removed)->getBindings();
 
         $results = $this->connection->select(
             $this->grammar->compileExists($this), $bindings, ! $this->useWritePdo
