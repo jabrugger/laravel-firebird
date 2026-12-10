@@ -1,5 +1,29 @@
 # Historial de cambios / Changelog
 
+## v4.0.11 — 2026-12-10
+
+Correcciones surgidas de una revisión externa del código; cada una se reprodujo contra Firebird 5 (dialectos 1 y 3) antes de corregirla y tiene su prueba de regresión. / Fixes from an external code review; each was reproduced against Firebird 5 (dialects 1 and 3) before being fixed and has a regression test.
+
+### Correcciones / Fixes
+
+- **`delete()` y `update()` con `limit()`**: el driver descartaba `orderBy()`, `limit()` y `offset()`, así que `orderBy('id')->limit(100)->delete()` borraba **todas** las filas que cumplían el `where`. Ahora se emite `ORDER BY ... ROWS n` (también con `join()`). Afecta a `updateOrInsert()`, que Laravel implementa con `limit(1)->update()`: si varias filas coinciden, ahora se actualiza una sola, como en los demás motores. / **`delete()` and `update()` with `limit()`**: the driver dropped `orderBy()`, `limit()` and `offset()`, so `orderBy('id')->limit(100)->delete()` deleted **every** matching row. It now emits `ORDER BY ... ROWS n` (with `join()` too). This also affects `updateOrInsert()`, which Laravel builds on `limit(1)->update()`: when several rows match, only one is updated, as on other databases.
+- **Operadores bit a bit** (`where('flags', '&', 4)`, `having()` con `&`, `|`, `^`, `<<`, `>>`, `&~`): fallaban por sintaxis; ahora usan `BIN_AND`, `BIN_OR`, `BIN_XOR`, `BIN_SHL` y `BIN_SHR`. / **Bitwise operators** failed with a syntax error; they now use Firebird's `BIN_*` functions.
+- **`whereRowValues()`** con `=` o `<>`: fallaba por sintaxis (Firebird no tiene constructores de fila); ahora se compara columna por columna. Con `<`, `>`, `<=` o `>=` lanza una excepción clara. / **`whereRowValues()`** with `=` or `<>` is expanded column by column; ordering operators throw a clear exception.
+- **Alias ya entrecomillado** en dialecto 3 (`select('name as "DisplayName"')`): la columna se llamaba `"DisplayName"`, con las comillas incluidas. / **An already quoted alias** in dialect 3 was quoted again.
+- **`exists()` con `offset()` y `orderBy()` sobre un alias del `select`** fallaba con `-206` (regresión de la v4.0.10): el orden ya no se lleva a la tabla derivada, porque no cambia el resultado. / **`exists()` with `offset()` and an `orderBy()` on a select alias** failed with `-206` (regression in v4.0.10).
+- **`truncate()`**: un procedimiento almacenado con el mismo nombre que el trigger de la tabla hacía que un generador compartido con ese procedimiento se reiniciara. / **`truncate()`**: a stored procedure sharing the table trigger's name made a generator it shares be rewound.
+
+### Mejoras menores / Minor improvements
+
+- `insertOrIgnore()` por lote compila el SQL una vez por forma de fila, como `insert()`. / Batch `insertOrIgnore()` compiles its SQL once per row shape.
+- Las consultas al catálogo de generadores y columnas de identidad comparan sin `trim()`. / Catalog lookups no longer wrap the column in `trim()`.
+- `composer.json` sugiere `ext-pdo_firebird`; el paquete distribuido ya no incluye `tests/`, `.github/`, `docker-compose.yml` ni `phpunit.xml.dist`. / `ext-pdo_firebird` is suggested; tests and CI files are left out of the distributed package.
+
+### Pruebas / Validation
+
+- Pruebas nuevas: `MutationAndOperatorTest` y `TruncateSharedGeneratorTest`. / New test classes listed above.
+- PHP 8.5.0, Laravel 13.42.0, Firebird 5.0.3: dialecto 3, 314 pruebas y 836 aserciones aprobadas (4 omitidas); dialecto 1, 314 pruebas, 822 aserciones y 8 omitidas, sin fallas. / Dialect 3: 314 tests and 836 assertions passing (4 skipped); dialect 1: 314 tests, 822 assertions and 8 skipped, with no failures.
+
 ## v4.0.10 — 2026-12-02
 
 ### Correcciones / Fixes

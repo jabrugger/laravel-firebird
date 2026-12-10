@@ -104,6 +104,31 @@ column, is stored correctly in dialects 1 and 3. Checked by hand on Firebird 5.
 No se reprodujo en dialectos 1 y 3: las columnas salen en el orden de definición. /
 Not reproduced in dialects 1 and 3: columns come back in definition order.
 
+### `->change()` borra el comentario de la columna si no se repite `->comment()`
+Es el mismo criterio que el driver de PostgreSQL de Laravel (`compileComment()` escribe
+`comment on column ... is NULL` cuando la columna se modifica sin comentario): una migración
+con `->change()` describe la columna completa. /
+Same as Laravel's own PostgreSQL grammar: `->change()` describes the whole column, so a
+missing comment clears it.
+
+### `->change()` ignora `charset()` y `collation()`
+Firebird no acepta `CHARACTER SET` ni `COLLATE` en `ALTER TABLE ... ALTER ... TYPE` (error
+`-104`, probado en Firebird 5, dialectos 1 y 3): no hay SQL que emitir. Para cambiarlos hay
+que crear una columna nueva y copiar los datos. /
+Firebird rejects `CHARACTER SET` and `COLLATE` in `ALTER ... TYPE` (checked on Firebird 5):
+there is no statement to emit. Add a new column and copy the data instead.
+
+### `withExists()` fallaría en dialecto 1 por usar `exists(...)` en la proyección
+No se reproduce en Firebird 5: `select exists(...) as x from ...` funciona en dialectos 1 y
+3. En Firebird 2.5 (sin tipo `BOOLEAN`) no está verificado; ver
+[issue #4](https://github.com/jabrugger/laravel-firebird/issues/4). /
+Not reproduced on Firebird 5, dialects 1 and 3. Not verified on Firebird 2.5.
+
+### `whereDate()`/`whereTime()` con `null` en dialecto 1 comparan contra `0`
+Da el mismo resultado que en dialecto 3: ninguna fila coincide. Para buscar valores nulos
+está `whereNull()`. /
+Same result as dialect 3: no row matches. Use `whereNull()` for nulls.
+
 ---
 
 ## 2. Conocido y mantenido a propósito / Known and kept on purpose
@@ -250,6 +275,27 @@ comportamiento de Firebird. `where('columna_date', $carbon)` con hora compara co
 medianoche guardada: usá `whereDate()` para comparar por día. /
 Date objects work since 4.0.7 (the parameter is declared `TIMESTAMP`). A date-time *string*
 against a `DATE` column still fails with -303, which is Firebird's behavior.
+
+### `float()` crea siempre `FLOAT` (precisión simple)
+Desde Laravel 11 `float()` tiene precisión 53 por defecto, que en otros motores es doble
+precisión. Cambiarlo alteraría el tipo de las columnas que crean las migraciones existentes,
+así que queda para una versión menor (4.1). /
+Since Laravel 11 `float()` defaults to precision 53. Honoring it would change the type of
+columns created by existing migrations, so it is left for a minor version (4.1).
+
+### Las colas con el driver `database` no usan `SKIP LOCKED`
+Firebird 5 acepta `WITH LOCK SKIP LOCKED` (probado), pero Laravel sólo lo pide a los
+motores que conoce; con este driver varios *workers* esperan el bloqueo de la misma fila.
+Es una mejora posible, no un defecto. /
+Firebird 5 accepts `WITH LOCK SKIP LOCKED`, but Laravel only asks known drivers for it;
+several queue workers wait on the same row lock. A possible enhancement, not a defect.
+
+### `whereRowValues()` con `<`, `>`, `<=` o `>=`
+Firebird no tiene constructores de fila. Desde la v4.0.11 la igualdad y la desigualdad se
+comparan columna por columna; un orden lexicográfico necesitaría repetir parámetros, así que
+lanza una excepción clara. `cursorPaginate()` no lo usa. /
+Firebird has no row constructors. Since v4.0.11 equality and inequality are expanded per
+column; ordering comparisons throw a clear exception. `cursorPaginate()` does not use them.
 
 ---
 
