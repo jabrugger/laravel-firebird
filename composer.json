@@ -18,9 +18,15 @@
     "orchestra/testbench": "^10.3|^11.0",
     "fakerphp/faker": "^1.24"
   },
+  "suggest": {
+    "ext-pdo_firebird": "Required to connect to Firebird (PDO driver)."
+  },
   "archive": {
     "exclude": [
-      "/tests"
+      "/tests",
+      "/.github",
+      "/docker-compose.yml",
+      "/phpunit.xml.dist"
     ]
   },
   "autoload": {

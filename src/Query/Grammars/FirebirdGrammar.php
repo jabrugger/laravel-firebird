@@ -121,6 +121,12 @@ class FirebirdGrammar extends Grammar
             return $this->normalizeIdentifier($value);
         }
 
+        // An alias the caller already quoted (select('name as "Name"')) is
+        // kept as is instead of being quoted a second time.
+        if ($this->isAlreadyQuoted($value)) {
+            return $value;
+        }
+
         return $this->quoteIdentifier($value);
     }
 
@@ -336,6 +342,124 @@ class FirebirdGrammar extends Grammar
     }
 
     /**
+     * Compile a bitwise operator where clause.
+     *
+     * Firebird has no infix bitwise operators; it provides BIN_AND, BIN_OR,
+     * BIN_XOR, BIN_SHL and BIN_SHR instead. Like the other grammars, the
+     * condition holds when the result is not zero.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  array  $where
+     * @return string
+     */
+    protected function whereBitwise(Builder $query, $where)
+    {
+        return $this->compileBitwiseCondition($where['column'], $where['operator'], $where['value']);
+    }
+
+    /**
+     * Compile a single having clause.
+     *
+     * The query builder tags bitwise havings as "Bitwise", which the base
+     * grammar does not dispatch (the Postgres grammar handles it the same way).
+     *
+     * @param  array  $having
+     * @return string
+     */
+    protected function compileHaving(array $having)
+    {
+        if ($having['type'] === 'Bitwise') {
+            return $this->compileHavingBit($having);
+        }
+
+        return parent::compileHaving($having);
+    }
+
+    /**
+     * Compile a having clause involving a bitwise operator.
+     *
+     * @param  array  $having
+     * @return string
+     */
+    protected function compileHavingBit($having)
+    {
+        return $this->compileBitwiseCondition($having['column'], $having['operator'], $having['value']);
+    }
+
+    /**
+     * Compile a bitwise condition with Firebird's BIN_* functions.
+     *
+     * @param  mixed  $column
+     * @param  string  $operator
+     * @param  mixed  $value
+     * @return string
+     */
+    protected function compileBitwiseCondition($column, $operator, $value)
+    {
+        $column = $this->wrap($column);
+        $parameter = $this->bitwiseParameter($value);
+
+        $expression = match (strtolower($operator)) {
+            '&' => "bin_and({$column}, {$parameter})",
+            '|' => "bin_or({$column}, {$parameter})",
+            '^' => "bin_xor({$column}, {$parameter})",
+            '<<' => "bin_shl({$column}, {$parameter})",
+            '>>' => "bin_shr({$column}, {$parameter})",
+            '&~' => "bin_and({$column}, bin_not({$parameter}))",
+            default => throw new RuntimeException("Firebird does not support the [{$operator}] bitwise operator."),
+        };
+
+        return $expression.' <> 0';
+    }
+
+    /**
+     * Get the parameter of a bitwise function, typed so Firebird can prepare it.
+     *
+     * @param  mixed  $value
+     * @return string
+     */
+    protected function bitwiseParameter($value)
+    {
+        if ($this->isExpression($value)) {
+            return $this->getValue($value);
+        }
+
+        // Dialect 1 has no BIGINT.
+        return (string) $this->connection->getConfig('dialect') === '1'
+            ? 'cast(? as integer)'
+            : 'cast(? as bigint)';
+    }
+
+    /**
+     * Compile a where row values condition.
+     *
+     * Firebird has no row value constructors, so equality is expanded into
+     * one comparison per column. Ordering comparisons would need to repeat
+     * the bindings and are rejected with a clear error.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  array  $where
+     * @return string
+     */
+    protected function whereRowValues(Builder $query, $where)
+    {
+        $operator = $where['operator'];
+
+        if (! in_array($operator, ['=', '<>', '!='], true)) {
+            throw new RuntimeException("Firebird does not support row value comparisons with the [{$operator}] operator.");
+        }
+
+        $comparisons = [];
+
+        foreach (array_values($where['columns']) as $index => $column) {
+            $comparisons[] = $this->wrap($column).' '.($operator === '=' ? '=' : '<>').' '
+                .$this->parameter(array_values($where['values'])[$index]);
+        }
+
+        return '('.implode($operator === '=' ? ' and ' : ' or ', $comparisons).')';
+    }
+
+    /**
      * Wrap a union subquery in parentheses.
      *
      * @param  string  $sql
@@ -460,11 +584,14 @@ class FirebirdGrammar extends Grammar
             $innerQuery = $query;
 
             // A derived table rejects duplicate column names, which a join with
-            // "select *" produces. Project a constant instead, keeping the limit,
-            // offset and ordering; unions and DISTINCT need their real columns.
+            // "select *" produces. Project a constant instead, keeping the limit
+            // and offset; unions and DISTINCT need their real columns.
             if ($this->existsProjectsConstant($query)) {
                 $innerQuery = clone $query;
                 $innerQuery->columns = [new Expression('1 as EXISTS_RESULT')];
+                // Whether a row exists past the offset does not depend on the
+                // order, and an ORDER BY on a select alias would no longer resolve.
+                $innerQuery->orders = null;
             }
 
             return sprintf(
@@ -519,7 +646,7 @@ class FirebirdGrammar extends Grammar
             return ['select', 'order'];
         }
 
-        return $this->existsProjectsConstant($query) ? ['select'] : [];
+        return $this->existsProjectsConstant($query) ? ['select', 'order'] : [];
     }
 
     /**
@@ -866,12 +993,75 @@ class FirebirdGrammar extends Grammar
         $where = $this->compileWheres($query);
 
         return trim(sprintf(
-            'select %s from %s %s %s',
+            'select %s from %s %s %s %s',
             $this->wrapTable($this->joinedMutationTargetQualifier($query)).'.RDB$DB_KEY',
             $table,
             $joins,
-            $where
+            $where,
+            $this->compileMutationOrderAndRows($query)
         ));
+    }
+
+    /**
+     * Compile an update statement without joins into SQL.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  string  $table
+     * @param  string  $columns
+     * @param  string  $where
+     * @return string
+     */
+    protected function compileUpdateWithoutJoins(Builder $query, $table, $columns, $where)
+    {
+        return trim("update {$table} set {$columns} {$where} ".$this->compileMutationOrderAndRows($query));
+    }
+
+    /**
+     * Compile a delete statement without joins into SQL.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  string  $table
+     * @param  string  $where
+     * @return string
+     */
+    protected function compileDeleteWithoutJoins(Builder $query, $table, $where)
+    {
+        return trim("delete from {$table} {$where} ".$this->compileMutationOrderAndRows($query));
+    }
+
+    /**
+     * Compile the ORDER BY and ROWS clauses of an update or delete statement.
+     *
+     * Firebird accepts both in UPDATE and DELETE, so orderBy()->limit(n)
+     * affects n rows instead of every matching row (Laravel's own
+     * updateOrInsert() relies on limit(1)->update()). The order bindings are
+     * already part of the update and delete bindings.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @return string
+     */
+    protected function compileMutationOrderAndRows(Builder $query)
+    {
+        $sql = [];
+
+        if (! empty($query->orders)) {
+            $sql[] = $this->compileOrders($query, $query->orders);
+        }
+
+        if (! is_null($query->limit) || ! empty($query->offset)) {
+            $offset = max(0, (int) $query->offset);
+
+            if (is_null($query->limit)) {
+                // ROWS has no open end; dialect 1 only takes 32-bit integers.
+                $sql[] = 'rows '.($offset + 1).' to '.((string) $this->connection->getConfig('dialect') === '1' ? 2147483647 : PHP_INT_MAX);
+            } elseif ($offset === 0) {
+                $sql[] = 'rows '.max(0, (int) $query->limit);
+            } else {
+                $sql[] = 'rows '.($offset + 1).' to '.($offset + max(0, (int) $query->limit));
+            }
+        }
+
+        return implode(' ', $sql);
     }
 
     /**
