@@ -266,6 +266,36 @@ Each source row is a `SELECT ... FROM RDB$DATABASE` and Firebird allows 256 cont
 32,767 parameters per statement, so more than about 250 rows failed. Since 4.0.8 rows are
 split into chunks of up to 200 rows and 30,000 parameters inside one transaction.
 
+### `avg()` en dialecto 1 devuelve el promedio truncado
+La gramática compila `floor(avg(col * 1.0000))` en dialecto 1 (heredado del conector de
+Benson, para que sus pruebas den lo mismo en los dos dialectos). El promedio de 1,5 y 3 da
+2 y no 2,25; en dialecto 3 devuelve el valor completo. Corregirlo cambia los números que ya
+reciben los sistemas, así que espera a la 4.1. Verificado con una sonda en Firebird 5. /
+Dialect 1 compiles `floor(avg(col * 1.0000))`, inherited from Benson's connector so his tests
+match across dialects. The average of 1.5 and 3 is 2, not 2.25; dialect 3 returns the full
+value. Fixing it changes numbers consumers already get, so it waits for 4.1.
+
+### `->first()` y `->after()` se ignoran; `useIndex()` no emite nada
+La gramática de esquema no define `modifyFirst()` ni `modifyAfter()`, y la de consultas no
+define `compileIndexHint()`. Firebird sí permite `ALTER COLUMN ... POSITION n` (sin
+verificar en vivo), pero aplicarlo cambia el orden de las columnas de las migraciones nuevas,
+así que va a la 4.1. `useIndex()` no tiene equivalente directo: Firebird elige índices con
+`PLAN`, no con sugerencias. /
+The schema grammar defines neither `modifyFirst()` nor `modifyAfter()`, and the query grammar
+no `compileIndexHint()`. Firebird allows `ALTER COLUMN ... POSITION n` (not verified live), but
+using it changes column order in new migrations, so it waits for 4.1. `useIndex()` has no
+direct equivalent: Firebird picks indexes through `PLAN`, not hints.
+
+### `sum()` sobre `BIGINT` o `DECIMAL(10+)` y el `INT128` (corregido en la 4.0.12)
+En Firebird 4+ la suma de esos tipos llega como `INT128`, que `pdo_firebird` no lee (`-204`).
+Desde la 4.0.12 la conexión ejecuta `SET BIND OF INT128 TO VARCHAR(50)` (opción
+`bind_int128`); verificado con `Int128SumTest` en Firebird 5.0.3. La opción `DataTypeCompatibility = 3.0`
+del servidor, que Firebird documenta para clientes viejos, **no se verificó**. /
+On Firebird 4+ the sum of those types arrives as `INT128`, which `pdo_firebird` cannot read
+(`-204`). Since 4.0.12 the connection runs `SET BIND OF INT128 TO VARCHAR(50)` (option
+`bind_int128`); verified by `Int128SumTest` on Firebird 5.0.3. The server-side
+`DataTypeCompatibility = 3.0` setting was **not verified**.
+
 ### Una fecha con hora contra una columna `DATE`
 Con un objeto de fecha (`Carbon`, `now()`) funciona desde la 4.0.7: el parámetro se declara
 `TIMESTAMP` y Firebird descarta la hora al guardar. `SerializesFirebirdDates` sólo cubre los

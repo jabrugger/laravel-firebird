@@ -1,5 +1,19 @@
 # Historial de cambios / Changelog
 
+## v4.0.12 — 2026-12-23
+
+### Correcciones / Fixes
+
+- **`sum()` sobre `BIGINT` o `DECIMAL`/`NUMERIC` de 10 dígitos o más** fallaba con `-204 Data type unknown` en Firebird 4 y 5 (dialecto 3): el servidor devuelve la suma como `INT128` y `pdo_firebird` no la lee. Ahora, al conectar, se ejecuta `SET BIND OF INT128 TO VARCHAR(50)`, que entrega el valor exacto como texto (`'4.50'`, `'7'`). Esas consultas fallaban siempre, así que no cambia nada de lo que andaba; la opción nueva `bind_int128` permite elegir otro destino (`legacy`, `native`, `bigint`, `double precision`) o desactivarlo con `false`. No se ejecuta en Firebird 3 ni en dialecto 1. / **`sum()` over a `BIGINT` or a `DECIMAL`/`NUMERIC` of 10 digits or more** failed with `-204 Data type unknown` on Firebird 4 and 5 (dialect 3): the server returns the sum as `INT128`, which `pdo_firebird` cannot read. On connect the driver now runs `SET BIND OF INT128 TO VARCHAR(50)`, which delivers the exact value as text (`'4.50'`, `'7'`). Those queries always failed, so nothing that worked changes; the new `bind_int128` option picks another target (`legacy`, `native`, `bigint`, `double precision`) or turns it off with `false`. It is not run on Firebird 3 or in dialect 1.
+
+### Documentación / Documentation
+
+- Limitaciones documentadas tras un barrido de los métodos que el driver hereda de Laravel: `avg()` en dialecto 1 devuelve el promedio truncado, `->first()`/`->after()` y `useIndex()` se ignoran sin avisar. Los dos primeros quedan para la 4.1 porque cambian resultados o el orden de las columnas. / Limitations documented after a sweep of the methods the driver inherits from Laravel: `avg()` in dialect 1 returns a truncated average, and `->first()`/`->after()` and `useIndex()` are silently ignored. The first two wait for 4.1 because fixing them changes results or column order.
+
+### Pruebas / Validation
+
+- Pruebas nuevas: `Int128SumTest` (en vivo, Firebird 4+ dialecto 3) y seis en `ConnectorTest` para la opción `bind_int128`. / New tests: `Int128SumTest` (live, Firebird 4+ dialect 3) and six in `ConnectorTest` for the `bind_int128` option.
+
 ## v4.0.11 — 2026-12-10
 
 Correcciones surgidas de una revisión externa del código; cada una se reprodujo contra Firebird 5 (dialectos 1 y 3) antes de corregirla y tiene su prueba de regresión. / Fixes from an external code review; each was reproduced against Firebird 5 (dialects 1 and 3) before being fixed and has a regression test.

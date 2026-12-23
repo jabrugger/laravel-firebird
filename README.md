@@ -83,6 +83,7 @@ Configurá la conexión en `config/database.php`:
 | `column_case` | `natural` | Caja de los nombres de columna en los resultados: `natural` (como los devuelve Firebird: mayúsculas para identificadores sin comillas), `lower` o `upper`. |
 | `function_identifiers` | `true` | Los identificadores con forma de función (`upper(nombre)`) pasan sin comillas. **Poner `false` si los nombres de columna vienen de datos del usuario** y usar expresiones *raw* para las funciones. Está previsto cambiarlo a `false` por defecto en la 4.1 ([issue #1](https://github.com/jabrugger/laravel-firebird/issues/1)). |
 | `server_version` | autodetectada | Fija la versión del servidor (p. ej. `'3.0.10'`) para evitar detectarla por la conexión. |
+| `bind_int128` | `'varchar(50)'` | En Firebird 4+ y dialecto 3, al conectar ejecuta `SET BIND OF INT128 TO ...` para que `sum()` sobre `BIGINT` o `DECIMAL` de 10 dígitos o más no falle con `-204`. `'varchar(50)'` devuelve el valor exacto como texto; también sirven `'legacy'`, `'native'`, `'bigint'` y `'double precision'`. Poner `false` para no ejecutarlo. |
 | `index_names` | — | Plantillas de nombres para PK/FK/unique/index. |
 
 ### Destacados
@@ -161,6 +162,7 @@ Configure the connection in `config/database.php`:
 | `column_case` | `natural` | Case of result column names: `natural` (as Firebird returns them: uppercase for unquoted identifiers), `lower` or `upper`. |
 | `function_identifiers` | `true` | Identifiers shaped like function calls (`upper(name)`) are passed through unquoted. **Set `false` when column names come from user input** and use raw expressions for functions. The default is planned to change to `false` in 4.1 ([issue #1](https://github.com/jabrugger/laravel-firebird/issues/1)). |
 | `server_version` | auto-detected | Pin the server version (e.g. `'3.0.10'`) to skip detection over the connection. |
+| `bind_int128` | `'varchar(50)'` | On Firebird 4+ in dialect 3, runs `SET BIND OF INT128 TO ...` on connect so `sum()` over a `BIGINT` or a `DECIMAL` of 10 digits or more does not fail with `-204`. `'varchar(50)'` returns the exact value as text; `'legacy'`, `'native'`, `'bigint'` and `'double precision'` also work. Set `false` to skip it. |
 | `index_names` | — | Naming templates for PK/FK/unique/index. |
 
 ### Highlights
