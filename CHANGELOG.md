@@ -1,5 +1,11 @@
 # Historial de cambios / Changelog
 
+## Sin publicar / Unreleased
+
+### Cambios / Changed
+
+- **Generador y trigger legados con prefijo de tabla**: en el camino legado (Firebird 2.5 o dialecto 1), el generador y el trigger de autoincremento ahora se nombran con la tabla prefijada (`app1_users_id_gen` y `app1_users_id_bi`), así dos prefijos en una misma base ya no comparten el generador ni chocan al crear el trigger. Las tablas nuevas con prefijo cambian el nombre de su generador: el SQL crudo que use `gen_id(users_id_gen, 1)` debe pasar al nombre prefijado. Sin prefijo, los nombres no cambian. / **Legacy generator and trigger include the table prefix**: on the legacy path (Firebird 2.5 or dialect 1), the auto-increment generator and trigger are now named after the prefixed table (`app1_users_id_gen` and `app1_users_id_bi`), so two prefixes in one database no longer share the generator or collide creating the trigger. New prefixed tables get a renamed generator: raw SQL using `gen_id(users_id_gen, 1)` must switch to the prefixed name. Without a prefix, names are unchanged.
+
 ## v4.0.12 — 2026-12-23
 
 ### Correcciones / Fixes

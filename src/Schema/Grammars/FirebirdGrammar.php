@@ -418,7 +418,7 @@ class FirebirdGrammar extends Grammar
      */
     protected function autoIncrementGeneratorName(Blueprint $blueprint, Fluent $column)
     {
-        return $this->constrainIdentifier($blueprint->getTable().'_'.$column->name.'_gen');
+        return $this->constrainIdentifier($this->prefixedTable($blueprint).'_'.$column->name.'_gen');
     }
 
     /**
@@ -430,7 +430,7 @@ class FirebirdGrammar extends Grammar
      */
     protected function autoIncrementTriggerName(Blueprint $blueprint, Fluent $column)
     {
-        return $this->constrainIdentifier($blueprint->getTable().'_'.$column->name.'_bi');
+        return $this->constrainIdentifier($this->prefixedTable($blueprint).'_'.$column->name.'_bi');
     }
 
     /**
