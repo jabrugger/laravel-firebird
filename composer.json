@@ -3,7 +3,7 @@
   "name": "dasu/laravel-firebird",
   "description": "Firebird database driver for Laravel (Firebird 2.5 to 5.0). Maintained fork of benson/laravel-firebird with driver bug fixes, regression tests, and Spanish and English documentation.",
   "license": "MIT",
-  "homepage": "https://github.com/jabrugger/laravel-firebird",
+  "homepage": "https://ideaworks.com.ar/software/laravel-firebird/",
   "keywords": ["laravel", "firebird", "database", "pdo", "driver"],
   "require": {
     "php": "^8.2",
