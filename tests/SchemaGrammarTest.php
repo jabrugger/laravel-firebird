@@ -511,6 +511,26 @@ class SchemaGrammarTest extends TestCase
         $this->assertInstanceOf(\Benson\LaravelFirebird\Schema\Blueprint::class, $blueprint);
     }
 
+    #[Test]
+    public function it_includes_the_table_prefix_in_legacy_generator_and_trigger_names()
+    {
+        foreach (['app1_' => 'app1_users', 'app2_' => 'app2_users'] as $prefix => $prefixedTable) {
+            $connection = $this->makeConnection(['server_version' => '2.5.9'], $prefix);
+
+            $statements = $this->createTableSql($connection, 'users', function (Blueprint $table) {
+                $table->increments('id');
+            });
+
+            $sql = implode(' ; ', $statements);
+
+            $this->assertStringContainsString('create generator "'.$prefixedTable.'_id_gen"', $sql);
+            $this->assertStringContainsString('set generator "'.$prefixedTable.'_id_gen" to 0', $sql);
+            $this->assertStringContainsString('CREATE TRIGGER "'.$prefixedTable.'_id_bi"', $sql);
+            $this->assertStringNotContainsString('"users_id_gen"', $sql);
+            $this->assertStringNotContainsString('"users_id_bi"', $sql);
+        }
+    }
+
     protected function createTableSql(FirebirdConnection $connection, string $table, callable $callback): array
     {
         $blueprint = new Blueprint($connection, $table, function (Blueprint $table) use ($callback) {
@@ -522,12 +542,12 @@ class SchemaGrammarTest extends TestCase
         return $blueprint->toSql();
     }
 
-    protected function makeConnection(array $config = [])
+    protected function makeConnection(array $config = [], string $prefix = '')
     {
         $connection = new FirebirdConnection(
             fn () => throw new RuntimeException('The schema grammar tests must not connect to Firebird.'),
             '',
-            '',
+            $prefix,
             $config
         );
 
